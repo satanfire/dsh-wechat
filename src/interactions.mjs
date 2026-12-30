@@ -1,22 +1,43 @@
 import { randomBytes } from 'node:crypto';
 import { inspectOwnedToolCall } from './ownership.mjs';
 const PREFIX = 'interaction:';
+const MAX_PROMPT_CHARS = 800;
 const abortError = () => Object.assign(new Error('WeChat interaction cancelled or expired'), { name: 'AbortError', code: 'ASK_ABORTED' });
+
+/** Split a prompt into WeChat-sized messages without cutting a short line. */
+function promptChunks(text) {
+  const chunks = [];
+  let current = '';
+  const flush = () => { if (current) { chunks.push(current); current = ''; } };
+  for (const line of text.split('\n')) {
+    const candidate = current ? `${current}\n${line}` : line;
+    if (Array.from(candidate).length <= MAX_PROMPT_CHARS) { current = candidate; continue; }
+    flush();
+    const chars = Array.from(line);
+    for (let index = 0; index < chars.length; index += MAX_PROMPT_CHARS) {
+      const piece = chars.slice(index, index + MAX_PROMPT_CHARS).join('');
+      if (index + MAX_PROMPT_CHARS < chars.length) chunks.push(piece);
+      else current = piece;
+    }
+  }
+  flush();
+  return chunks;
+}
 
 /** Exclusive IM answerer: owned requests do not fall through to Web UI.
  * Call answer ONLY with authenticated inbound user text; never expose as a tool.
  * Policy remains authoritative. Pending nonces are private and never recovered.
  */
 export class Interactions {
-  #store; #sessionController; #pending = new Map(); #all = new Set(); #off = []; #closed = false;
+  #store; #ctx; #pending = new Map(); #all = new Set(); #off = []; #closed = false;
   #ready; #writes = new Set(); #timeout;
   constructor(ctx, { store, timeoutMs = 300_000 }) {
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000) throw new TypeError('Invalid timeout');
     this.#store = store;
-    this.#sessionController = ctx.sessionController;
+    this.#ctx = ctx;
     this.#timeout = timeoutMs;
     this.#ready = this.#track(store.update(state => {
-      for (const item of state.outbox) if (item.id.startsWith(PREFIX) && item.status === 'queued') item.status = 'cancelled';
+      for (const item of state.outbox) if (item.id.startsWith(PREFIX) && ['queued', 'held'].includes(item.status)) item.status = 'cancelled';
     }));
     this.#off.push(ctx.on('approval/request', (req, next) => this.#claim('approval', req, next), { global: true }));
     this.#off.push(ctx.on('user-questions/request', (req, next) => this.#claim('question', req, next), { global: true }));
@@ -39,10 +60,10 @@ export class Interactions {
     if (kind === 'question' && (!Array.isArray(req.questions) || !req.questions.length)) return next();
     const callId = kind === 'approval' ? req.callId : req.wait?.callId;
     const toolName = kind === 'approval' ? req.toolName : 'ask_user_question';
-    if (!callId || !this.#sessionController) return next();
+    if (!callId || !this.#ctx) return next();
     let call;
     try {
-      call = await inspectOwnedToolCall(this.#sessionController, req.agent.id,
+      call = await inspectOwnedToolCall(this.#ctx, req.agent.id,
         owner.requestId, callId, toolName, req.signal);
     } catch { return next(); }
     if (!call || this.#owner(req.agent.id)?.id !== owner.id) return next();
@@ -66,8 +87,6 @@ export class Interactions {
     if (p.settled) return;
     p.nonce = randomBytes(16).toString('hex');
     this.#pending.set(p.nonce, p);
-    const id = `${PREFIX}${p.nonce}`;
-    p.ids.push(id);
     let text;
     if (p.kind === 'approval') {
       text = `需要审批（5 分钟内有效）\n工具：${p.req.toolName}\n实际操作：${p.detail}\n原因：${p.req.displayReason?.zh ?? p.req.reason ?? p.req.displayReason?.en ?? '未提供'}\n仅允许本次：/approve ${p.nonce}\n拒绝：/reject ${p.nonce}`;
@@ -78,14 +97,20 @@ export class Interactions {
       for (const [i, option] of (q.options ?? []).entries()) text += `\n${i + 1}. ${option.label}${option.description ? `：${option.description}` : ''}`;
       text += `\n回复：/answer ${p.nonce} <${q.multiSelect ? '选项序号，逗号分隔；或自定义文字' : '选项序号或自定义文字'}>\n数字原文请用 text: 前缀。`;
     }
+    const chunks = promptChunks(text);
+    const ids = chunks.map((_chunk, index) => index === 0 ? `${PREFIX}${p.nonce}` : `${PREFIX}${p.nonce}-${index}`);
+    p.ids.push(...ids);
     p.delivery = this.#track(this.#ready.then(async () => {
-      if (!p.settled) await this.#store.enqueue({ id, userId: p.owner.userId, contextToken: p.owner.contextToken, text });
+      for (const [index, chunk] of chunks.entries()) {
+        if (p.settled) break;
+        await this.#store.enqueue({ id: ids[index], userId: p.owner.userId, contextToken: p.owner.contextToken, text: chunk });
+      }
     }));
     p.delivery.catch(() => this.#settle(p, false));
   }
   #retire(p, ids) {
     return this.#track(Promise.resolve(p.delivery).catch(() => {}).then(() => this.#store.update(state => {
-      for (const item of state.outbox) if (ids.includes(item.id) && item.status === 'queued') item.status = 'cancelled';
+      for (const item of state.outbox) if (ids.includes(item.id) && ['queued', 'held'].includes(item.status)) item.status = 'cancelled';
     })));
   }
   #settle(p, success, value) {
@@ -122,7 +147,7 @@ export class Interactions {
       return fail('请求所属任务已结束。');
     }
     try {
-      if (!await inspectOwnedToolCall(this.#sessionController, p.sessionId,
+      if (!await inspectOwnedToolCall(this.#ctx, p.sessionId,
         owner.requestId, p.callId, p.toolName, p.req.signal)) {
         this.#settle(p, false);
         return fail('请求所属轮次已结束或不再属于微信。');

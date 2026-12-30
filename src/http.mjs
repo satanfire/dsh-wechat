@@ -9,9 +9,10 @@ function response(value, status = 200) {
   });
 }
 
+const SAFE_ERRORS = new Set(['requires-login']);
 async function publicStatus(controller) {
   const state = await controller.status();
-  return { ...state, error: state.error ? 'service-error' : null };
+  return { ...state, error: state.error ? (SAFE_ERRORS.has(state.error) ? state.error : 'service-error') : null };
 }
 
 function failure() {

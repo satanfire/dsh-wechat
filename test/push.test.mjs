@@ -134,6 +134,7 @@ test('only tiny loader is present until requested; loading does not notify or ex
   await loader.execute({}, f.exec(a.agent)); assert.equal(a.scoped.size, 1);
   assert.equal(f.enqueues.length, 0);
   assert.deepEqual(a.scoped.get('wechat_send_text').parameters.required, ['text']);
+  assert.ok(a.scoped.get('wechat_send_text').output.schema.properties.status.enum.includes('held'));
   assert.equal(a.scoped.get('wechat_send_text').parameters.properties.recipient, undefined);
   f.close(); assert.equal(a.scoped.size, 0); assert.equal(f.global.size, 0);
 });

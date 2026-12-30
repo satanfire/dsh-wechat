@@ -1,4 +1,5 @@
 import { inspectRequest } from './harness.mjs';
+import { inspectSession } from './session-inspect.mjs';
 
 /** A tool call belongs to this WeChat request only in its unambiguous open turn. */
 export function ownedToolCall(events, requestId, callId, toolName) {
@@ -14,7 +15,7 @@ export function ownedToolCall(events, requestId, callId, toolName) {
   return calls.length === 1 ? calls[0].data : null;
 }
 
-export async function inspectOwnedToolCall(controller, sessionId, requestId, callId, toolName, signal) {
-  const { events } = await controller.inspect(sessionId, signal);
+export async function inspectOwnedToolCall(ctx, sessionId, requestId, callId, toolName, signal) {
+  const { events } = await inspectSession(ctx, sessionId, signal);
   return ownedToolCall(events, requestId, callId, toolName);
 }

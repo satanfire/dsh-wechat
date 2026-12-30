@@ -10,36 +10,6 @@ const textOf = (message) => (message?.content ?? [])
   .filter((block) => block?.type === 'text' && typeof block.text === 'string')
   .map((block) => block.text).join('\n').trim();
 
-const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
-
-function promptParts(input) {
-  const parts = typeof input === 'string' ? [{ type: 'text', text: input }] : input;
-  if (!Array.isArray(parts) || parts.length === 0 || parts.length > 16) {
-    throw new TypeError('prompt content must have 1-16 parts');
-  }
-  const content = parts.map((part) => {
-    if (!part || typeof part !== 'object' || Array.isArray(part)) throw new TypeError('invalid prompt part');
-    if (part.type === 'text' && typeof part.text === 'string' && part.text.length <= 100_000) {
-      return { type: 'text', text: part.text };
-    }
-    if (part.type === 'image' && IMAGE_TYPES.has(part.mediaType)
-      && typeof part.data === 'string' && part.data.length > 0 && part.data.length <= 16_000_000
-      && /^[A-Za-z0-9+/]*={0,2}$/.test(part.data)
-      && (part.name === undefined || (typeof part.name === 'string' && part.name.length <= 255))) {
-      return { type: 'image', mediaType: part.mediaType, data: part.data,
-        ...(part.name === undefined ? {} : { name: part.name }) };
-    }
-    if (part.type === 'file' && typeof part.receiptId === 'string' && part.receiptId.length > 0) {
-      return { type: 'file', receiptId: part.receiptId };
-    }
-    throw new TypeError('invalid prompt part');
-  });
-  if (!content.some((part) => part.type !== 'text' || part.text.trim())) {
-    throw new TypeError('prompt must contain nonempty text or an attachment');
-  }
-  return content;
-}
-
 /**
  * Derive a request's disposition from the durable Session log.
  *

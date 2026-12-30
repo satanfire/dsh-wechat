@@ -17,7 +17,7 @@ export async function apply(ctx,config={}) {
     controller=new Controller(ctx,store,{cwd:resolve(config.cwd||process.cwd()),agentPreset:config.agentPreset||'standard',credentialKey:`dsh-wechat/${profile}`});
     offHttp=registerHttp(ctx,controller);
     offTools=registerLazySender(ctx,controller);
-    ctx.effect(()=>async()=>{try {await offTools(); await offHttp();} finally {await controller.close();}});
+    ctx.effect(()=>async()=>{const results=await Promise.allSettled([offTools,offHttp].map(fn=>Promise.resolve().then(fn))); await controller.close(); const failed=results.find(result=>result.status==='rejected'); if(failed) throw failed.reason;});
     if(store.snapshot().enabled) {
       try {await controller.action('start');} catch(error) {controller.error=error.code||'startup-failed';}
     }

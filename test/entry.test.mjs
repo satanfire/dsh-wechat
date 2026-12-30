@@ -65,3 +65,19 @@ test('invalid profile rejected before acquiring a storage lock', async t => {
   await assert.rejects(apply({}, {}), /lowercase letters/);
   await assert.rejects(access(join(root, 'storages/dsh-wechat/UPPER_case/store.lock')));
 });
+
+test('teardown runs both disposers even when one throws', async t => {
+  const root = await environment(t);
+  let removed = false;
+  const cleanups = [];
+  const ctx = {
+    connection: { fetch: { register() { return async () => { removed = true; }; } } },
+    effect(fn) { const off = fn(); cleanups.push(off); return off; },
+    credentials: {}, agents: { get() {} },
+    tools: { register() { return () => { throw new Error('tool cleanup failed'); }; } },
+  };
+  await apply(ctx, { cwd: root });
+  await assert.rejects(cleanups.at(-1)(), /tool cleanup failed/);
+  assert.equal(removed, true);
+  await assert.rejects(access(join(root, 'storages/dsh-wechat/default/store.lock')));
+});

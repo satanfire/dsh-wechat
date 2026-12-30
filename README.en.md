@@ -43,7 +43,7 @@ Open **Settings → WeChat**, select **Scan to connect**, confirm on your phone,
 
 Control commands must be literal text. Use `text:` for an answer that should remain a numeric string. Codes expire within five minutes and do not survive restart.
 
-`/list` shows what the Web sidebar shows: no subagent sessions, no archived sessions, and a blank unused session only while it is the bound one. Rows are ordered by recent activity and capped at 15. The bound session always stays listed: an archived binding is kept and marked `已归档`, and it is appended when activity order would drop it past the cap. A deleted binding is reported. `/switch` numbers come from the latest `/list`; after ten minutes, or after a newer list, send `/list` again.
+`/list` shows what the Web sidebar shows: no subagent sessions, no side conversations, no archived sessions, and a blank unused session only while it is the bound one. Rows are ordered by recent activity and capped at 15. The bound session always stays listed: an archived binding is kept and marked `已归档`, and it is appended when activity order would drop it past the cap. A deleted binding is reported. `/switch` numbers come from the latest `/list`; after ten minutes, or after a newer list, send `/list` again.
 
 Switching only redirects later messages; it does not widen `/stop`. `/stop` cancels the bound session only — use `/stop all` for a task still running in an older session. Approvals and questions from that session stay answerable through `/approve`, `/reject`, and `/answer`, even while another session is bound. A message that is already queued but not yet dispatched uses the binding that exists when it is dispatched.
 
@@ -57,7 +57,7 @@ Phone approvals include the actual tool arguments and verify durable WeChat requ
 - `wechat_send_media({path,kind})` sends a workspace attachment from a verified WeChat turn. External paths and escaping symlinks are refused. Videos are delivered as file attachments.
 - Ask any ordinary Harness session to notify your WeChat when done. It loads `load_wechat_tools({})`, then uses its scoped `wechat_send_text({text})`. Text is 1–800 Unicode characters; the recipient is always the bound owner.
 - `queued` only means persisted, not delivered. `sent` only means the WeChat service accepted the message, not that the phone read it. `failed` means the message was dropped, either after a clear failure or an unknown result; a failed dedup result is never reported as `sent`.
-- A failed push is retried up to five times (after 5 s, 30 s, 2 min, 6 min and 15 min), each attempt using the freshest owner context; only then is it dropped. Uncertain outcomes are not retried, so a message the service may already hold is never duplicated.
+- A push explicitly rejected by the service is retried up to five times (after 5 s, 30 s, 2 min, 6 min and 15 min), each attempt using the freshest owner context; only then is it dropped. Uncertain outcomes are not retried, so a message the service may already hold is never duplicated.
 - When the context is stale (`ret=-2 prepare failed` / `-14`), the send is retried once without `context_token`: iLink accepts that degraded form for short outages.
 - If iLink still refuses (session not ready - the owner has not messaged the bot for a while), the message is not lost: it is held (at most 20 items, 24 hours) and delivered after the owner's next message. This avoids spending the ~10-message quota each inbound message grants.
 
@@ -91,6 +91,8 @@ Use an existing absolute Host directory and an installed preset ID. Configuratio
 状态位于 `$DSH_HOME/storages/dsh-wechat/PROFILE/`，默认使用用户主目录下的 `.dsh`。活动记录仍可能包含正文、上下文、媒体描述和任务关联，属于敏感数据。新增 POSIX 目录使用 0700，文件使用 0600。登录 token 保存在 DSH credentials，管理接口不返回 token。
 
 先在 Web 对应会话核对不确定任务，避免手动重发已执行的操作。丢弃的正文不能从插件恢复。v0.4.0 不再提供离线恢复脚本 `scripts/recover.mjs`。
+
+When WeChat login expires, Settings shows the reason. Scan to connect again as the same owner to keep queued messages; log out first to change the bound account.
 
 “停止”仅停止桥接轮询与等待，不取消已提交的 DSH 任务。取消任务请用 `/stop` 或 Web。“退出登录”清除插件凭据、绑定和队列，保留 DSH 会话日志。不要删除存活进程的存储锁。
 

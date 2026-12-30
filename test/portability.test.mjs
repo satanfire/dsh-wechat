@@ -19,5 +19,5 @@ test('release sources contain no personal path or custom lazy-plugin dependency'
   const manifest = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'));
   assert.deepEqual(Object.keys(manifest.dependencies ?? {}), []);
   assert.deepEqual(Object.keys(manifest.optionalDependencies ?? {}), []);
-  for (const name of ['qrcode', 'esbuild']) assert.ok(manifest.devDependencies[name]);
+  for (const name of ['qrcode', 'esbuild', 'pngjs']) assert.ok(manifest.devDependencies[name]);
 });

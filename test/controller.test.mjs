@@ -247,3 +247,35 @@ test('status lists Sessions in a context that injects remoteAccess', async () =>
   assert.equal((await f.controller.status()).sessionTitle, '作用域标题');
   await f.controller.close();
 });
+
+test('close still releases storage when stop fails', async () => {
+  const f = fixture();
+  f.controller.bridge = { async stop() { throw new Error('stop failed'); } };
+  await assert.rejects(f.controller.close(), /stop failed/);
+  assert.equal(f.calls.closed, true);
+});
+
+test('expired login can be rescanned while bound without clearing the queue', async () => {
+  const f = fixture({ statuses: [{ status: 'confirmed', bot_token: 'new-token', ilink_user_id: 'owner', ilink_bot_id: 'bot' }] });
+  f.state.binding = { ownerId: 'owner', botId: 'bot' };
+  f.state.inbox.push({ id: 'queued', userId: 'owner', contextToken: 'ctx', text: 'hi', status: 'queued' });
+  f.controller.bridge = { error: 'requires-login', async stop() { f.calls.stops++; } };
+  await f.controller.action('login');
+  await f.controller.loginTask;
+  assert.equal(f.state.binding.ownerId, 'owner');
+  assert.equal(f.state.inbox.length, 1);
+  assert.equal(f.records.get(f.controller.key).payload.token, 'new-token');
+  await f.controller.close();
+});
+
+test('rescanning a different owner is refused without replacing credentials', async () => {
+  const f = fixture({ statuses: [{ status: 'confirmed', bot_token: 'new-token', ilink_user_id: 'stranger', ilink_bot_id: 'bot' }] });
+  f.state.binding = { ownerId: 'owner', botId: 'bot' };
+  f.controller.bridge = { error: 'requires-login', async stop() {} };
+  await f.controller.action('login');
+  await f.controller.loginTask;
+  assert.equal(f.state.binding.ownerId, 'owner');
+  assert.equal(f.records.size, 0);
+  assert.equal((await f.controller.status()).login.status, 'error');
+  await f.controller.close();
+});

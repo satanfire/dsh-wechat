@@ -15,7 +15,9 @@ function command(executable, args, cwd) {
   return result.stdout;
 }
 try {
-  const [packed] = JSON.parse(command(npm, ['pack', '--ignore-scripts', '--json', '--pack-destination', temporary], root));
+  const report = JSON.parse(command(npm, ['pack', '--ignore-scripts', '--json', '--pack-destination', temporary], root));
+  const packed = Array.isArray(report) ? report[0] : Object.values(report)[0];
+  if (!packed?.filename) throw new Error('npm pack returned no package');
   const paths = packed.files.map(file => file.path);
   for (const required of ['index.mjs', 'client.js', 'src/ownership.mjs', 'src/bridge.mjs', 'cordis.patch.yml', 'LICENSE', 'README.md', 'locale/en.json', 'icon.svg', 'docs/verification.md', 'vendor/qrcode.cjs', 'vendor/licenses.txt', 'vendor/manifest.json']) {
     assert.ok(paths.includes(required), required);

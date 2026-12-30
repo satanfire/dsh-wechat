@@ -146,16 +146,26 @@ test('bounded media at limits and legacy v1 entries remain readable', async (t) 
   const directory = await fixture(t);
   const store = await Store.open(directory);
   await store.update(s => { s.inbox.push({ id: 'legacy', userId: 'owner', contextToken: '', text: 'old', status: 'queued' }); });
-  const items = Array.from({ length: 16 }, () => mediaItem('image'));
+  const items = Array.from({ length: 8 }, () => mediaItem('image'));
   items[0] = mediaItem('file', { file_name: 'a'.repeat(255), len: 50 * 1024 * 1024 });
   items[1] = mediaItem('image', { media: { full_url: 'https://novac2c.cdn.weixin.qq.com/c2c/download?encrypted_query_param=q', aes_key: MEDIA_KEY } });
   await store.ingest([mediaMessage('limits', items)], 'at-limit', 'owner');
   await store.close();
   const reopened = await Store.open(directory);
   assert.equal(reopened.snapshot().inbox[0].sourceKind, undefined);
-  assert.equal(reopened.snapshot().inbox[1].media.length, 16);
+  assert.equal(reopened.snapshot().inbox[1].media.length, 8);
   assert.equal(reopened.snapshot().inbox[1].media[0].size, 50 * 1024 * 1024);
   await reopened.close();
+});
+
+test('media messages above eight attachments are rejected without storing descriptors', async (t) => {
+  const directory = await fixture(t);
+  const store = await Store.open(directory);
+  const items = Array.from({ length: 9 }, () => mediaItem('image'));
+  assert.equal(await store.ingest([mediaMessage('too-many', items)], 'too-many', 'owner'), 1);
+  assert.equal(store.snapshot().inbox[0].mediaError, true);
+  assert.equal(store.snapshot().inbox[0].media, undefined);
+  await store.close();
 });
 
 test('initial state, clone, mode 0600, and reopen', async (t) => {

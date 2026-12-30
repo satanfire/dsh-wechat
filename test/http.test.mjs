@@ -61,6 +61,9 @@ test('does not leak provider errors or credentials to the browser', async () => 
   fixture.controller.status = () => ({ connected: false, error: 'Bearer secret-token' });
   const status = await fixture.route.fetch(new Request('http://localhost/api/dsh-wechat'));
   assert.deepEqual(await status.json(), { connected: false, error: 'service-error' });
+  fixture.controller.status = () => ({ connected: false, error: 'requires-login' });
+  const login = await fixture.route.fetch(new Request('http://localhost/api/dsh-wechat'));
+  assert.deepEqual(await login.json(), { connected: false, error: 'requires-login' });
   fixture.controller.action = async () => { throw new Error('Bearer secret-token'); };
   const response = await fixture.route.fetch(post('{"action":"login"}'));
   assert.equal(response.status, 500);

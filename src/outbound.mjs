@@ -90,7 +90,7 @@ export async function enableOutbound(ctx, { store, cwd, sessionId, requestId }) 
       if (!owner) throw new Error('WeChat task is no longer active');
       const callId = exec.rootCallId ?? exec.callId;
       const callName = callId === exec.callId ? 'wechat_send_media' : undefined;
-      if (!await inspectOwnedToolCall(ctx.sessionController, sessionId, requestId, callId, callName, exec.signal)) {
+      if (!await inspectOwnedToolCall(ctx, sessionId, requestId, callId, callName, exec.signal)) {
         throw new Error('Media sending is limited to the admitted WeChat turn');
       }
       const id = messageId(sessionId, exec.callId);
@@ -117,7 +117,7 @@ export async function enableOutbound(ctx, { store, cwd, sessionId, requestId }) 
       if (!activeOwner(store.snapshot(), sessionId, requestId)) {
         throw new Error('WeChat task ended during file read');
       }
-      if (!await inspectOwnedToolCall(ctx.sessionController, sessionId, requestId, callId, callName, exec.signal)) {
+      if (!await inspectOwnedToolCall(ctx, sessionId, requestId, callId, callName, exec.signal)) {
         throw new Error('WeChat turn ended during file read');
       }
       const name = safeName(target, args.kind);

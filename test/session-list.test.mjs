@@ -6,10 +6,11 @@ import { visibleSessions, listedSessions, formatSessionList, sessionLabel, relat
 const summary = (sessionId, extra = {}) => ({ sessionId, updatedAt: 0, running: false,
   blank: false, agentAvailable: false, ...extra });
 
-test('visibility mirrors the Web sidebar: subagent, archived and other blank rows drop', () => {
+test('visibility mirrors the Web sidebar: subagent, side, archived and other blank rows drop', () => {
   const items = [
     summary('session-main', { projections: { values: { title: '主会话' } } }),
     summary('sub-1', { origin: 'subagent', parentSessionId: 'session-main' }),
+    summary('side-1', { origin: 'side', parentSessionId: 'session-main' }),
     summary('session-archived'),
     summary('session-archived-current'),
     summary('session-blank', { blank: true }),

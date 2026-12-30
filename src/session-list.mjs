@@ -2,7 +2,7 @@
  * Session list projection for the WeChat `/list` command.
  *
  * Visibility mirrors the Web sidebar rule of
- * `@deepseek-ai/dsh-client-ui-workspace`: a subagent Session never appears, a
+ * `@deepseek-ai/dsh-client-ui-workspace`: subagent and side Sessions never appear, a
  * blank Session appears only while it is the current one, and the
  * workspace-registry archive set hides archived Sessions. The runtime's own
  * `sessionController.list` returns every persisted Session, so the filter is
@@ -76,7 +76,7 @@ export function visibleSessions(items, { archived = [], currentSessionId = null 
   return (Array.isArray(items) ? items : []).filter(summary => {
     if (!summary || typeof summary.sessionId !== 'string' || !summary.sessionId) return false;
     if (summary.sessionId === currentSessionId) return true;
-    if (summary.origin === 'subagent') return false;
+    if (summary.origin === 'subagent' || summary.origin === 'side') return false;
     if (summary.blank === true) return false;
     return !hidden.has(summary.sessionId);
   });

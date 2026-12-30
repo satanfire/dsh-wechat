@@ -221,7 +221,8 @@ export class Controller {
   }
 
   async beginLogin() {
-    if (this.store.snapshot().binding) throw new Error('已绑定。更换账号前请先退出绑定（会清空微信桥队列）。');
+    if (this.store.snapshot().binding && this.bridge?.error !== 'requires-login')
+      throw new Error('已绑定。更换账号前请先退出绑定（会清空微信桥队列）。');
     await this.stop();
     this.error = null;
     const controller = new AbortController();
@@ -273,6 +274,8 @@ export class Controller {
         };
         this.makeClient({ token: p.token, baseUrl: p.baseUrl });
         signal.throwIfAborted();
+        const previous = this.store.snapshot().binding;
+        if (previous && previous.ownerId !== p.ownerId) throw new Error('绑定账号与当前微信账号不一致');
         await this.ctx.credentials.modifyRecord(this.key, async () => ({ kind: 'grant', payload: p }));
         await this.store.update(s => { s.binding = { ownerId: p.ownerId, botId: p.botId }; s.enabled = false; });
         this.login = { status: 'confirmed' };
@@ -297,8 +300,7 @@ export class Controller {
     this.loginAbort?.abort();
     this.closeTask = (async () => {
       await this.tail;
-      await this.stop();
-      await this.store.close();
+      try { await this.stop(); } finally { await this.store.close(); }
     })();
     return this.closeTask;
   }

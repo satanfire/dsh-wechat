@@ -20,11 +20,19 @@ function fixture(t, options = {}) {
     {type:'tool/call',seq:3,data:{turn:1,step:1,callId:'approval-call',name:'bash',arguments:'{"command":"echo hello"}'}},
     {type:'tool/call',seq:4,data:{turn:1,step:1,callId:'question-call',name:'ask_user_question',arguments:'{}'}},
   ];
-  const ctx = { sessionController: { async inspect() { return { events }; } }, on(name, fn, opts) {
-    assert.equal(opts.global, true);
-    listeners.set(name, fn);
-    return () => listeners.delete(name);
-  } };
+  const ctx = {
+    get(name) {
+      assert.equal(name, 'sessionQuery');
+      return { async observeSession() {
+        return { header: { id: 's1' }, inheritedEventCount: 0, events, [Symbol.dispose]() {} };
+      } };
+    },
+    on(name, fn, opts) {
+      assert.equal(opts.global, true);
+      listeners.set(name, fn);
+      return () => listeners.delete(name);
+    },
+  };
   const bridge = new Interactions(ctx, { store, ...options });
   t.after(() => bridge.dispose());
   const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -183,4 +191,30 @@ test('phone approval includes full concrete arguments; unknown/oversized calls d
   assert.equal(await f.approval({callId:undefined}, async () => 'web'), 'web');
   f.events[3].data.arguments = 'x'.repeat(501);
   assert.equal(await f.approval({}, async () => 'web'), 'web');
+});
+
+test('long approval prompts split into bounded messages and keep commands intact', async t => {
+  const f = fixture(t);
+  f.events[3].data.arguments = 'x'.repeat(500);
+  const pending = f.approval({ reason: 'r'.repeat(400) });
+  await f.flush();
+  const rows = f.state.outbox;
+  assert.ok(rows.length > 1);
+  for (const row of rows) assert.ok(Array.from(row.text).length <= 800);
+  const joined = rows.map(row => row.text).join('\n');
+  const nonce = /\/approve ([a-f0-9]{32})/.exec(joined)[1];
+  assert.ok(rows.some(row => row.text.includes(`/approve ${nonce}`)));
+  assert.ok(rows.some(row => row.text.includes(`/reject ${nonce}`)));
+  assert.equal((await f.answer(`/approve ${nonce}`)).accepted, true);
+  assert.equal(await pending, 'allowed-once');
+});
+
+test('held interaction prompts are cancelled when the request ends', async t => {
+  const f = fixture(t, { timeoutMs: 5 });
+  const pending = f.approval();
+  await f.flush();
+  f.state.outbox[0].status = 'held';
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(await pending, 'cancelled');
+  assert.equal(f.state.outbox[0].status, 'cancelled');
 });

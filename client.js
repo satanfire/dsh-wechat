@@ -17,6 +17,7 @@ window.__ModuleLoader__.load({
         loading: 'Loading status', working: 'Working', failed: 'Could not complete the request',
         unavailable: 'Could not reach the WeChat service', qr: 'WeChat login QR code',
         loginPending: 'Waiting for scan', loginExpired: 'QR code expired',
+        authExpired: 'WeChat login expired. Scan to connect again; queued messages are kept when the owner matches.',
       },
       zh: {
         nav: '微信', title: '微信', status: '连接状态', connected: '已连接',
@@ -29,6 +30,7 @@ window.__ModuleLoader__.load({
         loading: '正在获取状态', working: '处理中', failed: '操作未完成',
         unavailable: '无法连接微信服务', qr: '微信登录二维码',
         loginPending: '等待扫码', loginExpired: '二维码已过期',
+        authExpired: '微信登录已失效。请点击“扫码连接”重新扫码，绑定者不变时保留未处理队列。',
       },
     };
     const CSS = `
@@ -56,6 +58,13 @@ window.__ModuleLoader__.load({
         border:1px solid var(--dsw-alias-border-l1); background:var(--dsw-alias-bg-layer-1); }
       @media (max-width:480px) { .dsh-wechat-page { padding:16px; } }
     `;
+
+    function WeChatIcon({ size = 16 }) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+        strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+      }, h('path', { d: 'M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z' }));
+    }
 
     function WeChatSettings({ locale }) {
       React.useSyncExternalStore((notify) => locale.subscribe(notify),
@@ -140,14 +149,14 @@ window.__ModuleLoader__.load({
         h('section', { className: 'dsh-wechat-page', 'aria-label': t('title') },
           h('h2', null, t('title')),
           status ? h(React.Fragment, null,
-            row(t('status'), status.connected ? t('connected') : status.enabled ? t('connecting') : t('disconnected'),
+            row(t('status'), status.connected ? t('connected') : status.enabled && status.error !== 'requires-login' ? t('connecting') : t('disconnected'),
               status.connected ? 'dsh-wechat-connected' : ''),
             row(t('enabled'), status.enabled ? t('enabled') : t('stopped')),
             status.sessionId && row(t('session'), sessionTitle || shortSessionId(status.sessionId),
               sessionTitle ? 'dsh-wechat-session' : 'dsh-wechat-session dsh-wechat-muted', sessionHint))
             : h('p', { className: 'dsh-wechat-muted' }, t('loading')),
           h('div', { className: 'dsh-wechat-actions' },
-            button('login', !status || !!status.bound),
+            button('login', !status || (!!status.bound && status.error !== 'requires-login')),
             button('start', !status?.bound || !!status.enabled),
             button('stop', !status?.enabled && login !== 'waiting'),
             button('logout', !status?.bound)),
@@ -156,7 +165,7 @@ window.__ModuleLoader__.load({
           login === 'waiting' && h('p', { className: 'dsh-wechat-muted' }, t('loginPending')),
           login === 'expired' && h('p', { className: 'dsh-wechat-muted' }, t('loginExpired')),
           (error || status?.error) && h('p', { className: 'dsh-wechat-error', role: 'alert' },
-            error || t('failed'))));
+            error || (status?.error === 'requires-login' ? t('authExpired') : t('failed')))));
     }
 
     return {
@@ -167,46 +176,13 @@ window.__ModuleLoader__.load({
           const offZh = ctx.locale.register(NS, 'zh', COPY.zh);
           return () => { offZh(); offEn(); };
         });
-        // DSH 0.2.0-rc.2 has no settings.section icon option. Keep this
-        // compatibility shim scoped to the settings dialog and our nav label.
-        ctx.effect(() => {
-          const marker = 'dsh-wechat-nav-message';
-          const style = document.createElement('style');
-          const glyph = encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z"/></svg>');
-          const selector = `[data-shortcut-modal="settings"] nav button.${marker}`;
-          style.textContent = `${selector} > svg { display: none; }
-            ${selector}::before { content: ''; display: block; width: 16px; height: 16px; flex: 0 0 16px; background: currentColor; mask: url("data:image/svg+xml,${glyph}") center / contain no-repeat; -webkit-mask: url("data:image/svg+xml,${glyph}") center / contain no-repeat; }`;
-          document.head.appendChild(style);
-          const marked = new Set();
-          const update = () => {
-            const label = ctx.locale.bind(NS)('nav');
-            const matches = new Set();
-            for (const button of document.querySelectorAll('[data-shortcut-modal="settings"] nav button')) {
-              const children = Array.from(button.children);
-              if (children.find(child => child.localName === 'span')?.textContent?.trim() !== label
-                || !children.some(child => child.localName === 'svg')) continue;
-              button.classList.add(marker);
-              matches.add(button);
-            }
-            for (const button of marked) if (!matches.has(button)) button.classList.remove(marker);
-            marked.clear();
-            for (const button of matches) marked.add(button);
-          };
-          const observer = new MutationObserver(update);
-          observer.observe(document.body, { childList: true, subtree: true, characterData: true });
-          const offLocale = ctx.locale.subscribe(update);
-          update();
-          return () => {
-            observer.disconnect();
-            offLocale();
-            for (const button of marked) button.classList.remove(marker);
-            style.remove();
-          };
-        });
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section', id: 'dsh-wechat', order: 90,
           label: () => ctx.locale.bind(NS)('nav'),
         }, () => h(WeChatSettings, { locale: ctx.locale })));
+        ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+          name: 'settings.section.icon', id: 'dsh-wechat', order: 90,
+        }, WeChatIcon));
       },
     };
   },

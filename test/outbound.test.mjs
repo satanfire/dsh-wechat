@@ -52,7 +52,13 @@ function fixture(options = {}) {
   ];
   const ctx = {
     fs,
-    sessionController: { async inspect() { return {events}; }, async resolveAgent(id) { return id === agent.id ? { agent } : { error: new Error('missing') }; } },
+    get(name) {
+      assert.equal(name, 'sessionQuery');
+      return { async observeSession() {
+        return { header: { id: agent.id }, inheritedEventCount: 0, events, [Symbol.dispose]() {} };
+      } };
+    },
+    sessionController: { async resolveAgent(id) { return id === agent.id ? { agent } : { error: new Error('missing') }; } },
     attachments: { async saveFile(input) {
       saved.push(input);
       return { attachmentId: 'blob-1', name: input.name, bytes: input.data.byteLength };

@@ -6,7 +6,7 @@ import { isContextToken } from './push.mjs';
 
 const MAX_INBOX = 1_000;
 const MAX_SEEN = 10_000;
-const MAX_MEDIA_ITEMS = 16;
+const MAX_MEDIA_ITEMS = 8;
 const MAX_MESSAGE_ITEMS = 64;
 const MAX_MEDIA_BYTES = 50 * 1024 * 1024;
 const MAX_MEDIA_PARAM_BYTES = 8192;
@@ -320,7 +320,7 @@ export class Store {
    * Returns admitted count. Exceeding 1,000 pending entries rejects the full batch.
    * media is optional: [{kind,media:{encrypt_query_param?,full_url?,aes_key},name?,size?}].
    * Media-only entries use sourceKind:'media'; literal text wins over voice. Existing
-   * text-only entries and persisted v1 states need no migration. Up to 16 attachments,
+   * text-only entries and persisted v1 states need no migration. Up to 8 attachments,
    * 64 total items, and 50MiB combined declared file sizes per message; names <=255
    * UTF-8 bytes, query <=8192 bytes, CDN URLs <=2048 bytes, keys <=128 bytes.
    * Invalid media descriptors produce a descriptor-free mediaError inbox entry;

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { outboxSeenId, outboxFailedId } from './store.mjs';
+import { isContextToken } from './push.mjs';
 import { visibleSessions, listedSessions, formatSessionList, sessionLabel } from './session-list.mjs';
 
 const CONTROL = new Set(['/stop', '/status', '/help', '/list', '/switch', '/approve', '/reject', '/answer']);
@@ -112,7 +113,7 @@ function typingFeedback(client, item, parentSignal, intervalMs, timeoutMs, state
 /** Owns durable inbound dispatch and outbound delivery for a single bound account. */
 export class Bridge {
   #store; #client; #harness; #ownerId; #interactions;
-  #abort; #pollTask; #workTask; #sendTask; #timer; #controlTasks = new Set();
+  #abort; #pollTask; #workTask; #sendTask; #timer; #controlTask = null; #controlTasks = new Set();
   #closing; #running = false; #connected = false; #error = null;
   #typingIntervalMs; #typingTimeoutMs; #typingState = { active: null }; #sessionList = null;
   #retryDelays; #prepareRetryDelays; #failures = [];
@@ -182,8 +183,11 @@ export class Bridge {
         const batch = await this.#client.getUpdates(this.#store.snapshot().cursor, signal);
         if (signal.aborted) break;
         if (!Array.isArray(batch?.msgs) || typeof batch.get_updates_buf !== 'string') throw Error('Invalid updates');
+        const beforeContext = this.#store.snapshot().binding?.context;
         await this.#store.ingest(batch.msgs, batch.get_updates_buf, this.#ownerId);
-        await this.#releaseHeld();
+        const afterContext = this.#store.snapshot().binding?.context;
+        if (afterContext && (afterContext.token !== beforeContext?.token
+          || afterContext.receivedAt !== beforeContext?.receivedAt)) await this.#releaseHeld();
         this.#connected = true;
         if (this.#error !== 'send-held') this.#error = null;
         failures = 0;
@@ -214,10 +218,22 @@ export class Bridge {
     }
   }
   #handleControls() {
-    for (const item of this.#store.snapshot().inbox) {
-      if (item.status !== 'queued' || !CONTROL.has(command(item.text))) continue;
-      const task = this.#handleControl(item, this.#abort.signal).catch(error => { this.#error = errorName(error); });
-      this.#controlTasks.add(task); task.finally(() => this.#controlTasks.delete(task));
+    if (this.#controlTask) return;
+    const task = this.#drainControls().catch(error => { this.#error = errorName(error); }).finally(() => {
+      if (this.#controlTask === task) this.#controlTask = null;
+    });
+    this.#controlTask = task;
+    this.#controlTasks.add(task);
+    task.finally(() => this.#controlTasks.delete(task));
+  }
+  /** Run queued control commands one at a time in inbox order. */
+  async #drainControls() {
+    while (!this.#abort.signal.aborted) {
+      const item = this.#store.snapshot().inbox.find(row =>
+        row.status === 'queued' && CONTROL.has(command(row.text)));
+      if (!item) return;
+      try { await this.#handleControl(item, this.#abort.signal); }
+      catch (error) { this.#error = errorName(error); return; }
     }
   }
   /** Sessions with a WeChat task that is still in flight. */
@@ -363,7 +379,7 @@ export class Bridge {
       if (item.unsupported || item.mediaError || (command(item.text) === '/new' && item.sourceKind !== 'text')) {
         await this.#store.update(state => {
           const r = state.inbox.find(row => row.id === item.id);
-          if (r) { r.status = 'done'; this.#enqueue(state, r, item.mediaError ? '附件格式无效或超过大小限制，请重新发送较小的图片、文件或视频。' : '该消息格式暂不支持；控制命令请使用文字发送。'); }
+          if (r) { r.status = 'done'; this.#enqueue(state, r, item.mediaError ? '附件格式无效、数量超过 8 个或超过大小限制，请重新发送较少的附件或较小的文件。' : '该消息格式暂不支持；控制命令请使用文字发送。'); }
         });
         this.#wake(); continue;
       }
@@ -494,7 +510,7 @@ export class Bridge {
             'invalid-media-ciphertext', 'media-decryption-failed'].includes(error.code)) throw error;
         await this.#store.update(state => {
           const row = state.inbox.find(r => r.id === item.id);
-          if (row) { row.status = 'done'; this.#enqueue(state, row, '附件处理失败或超过大小限制，请重新发送较小的附件。'); }
+          if (row) { row.status = 'done'; this.#enqueue(state, row, '附件处理失败：格式无效、数量超过 8 个或超过大小限制，请重新发送较少的附件或较小的文件。'); }
         });
         this.#wake(); return;
       }
@@ -549,9 +565,8 @@ export class Bridge {
   #contextTokenFor(item) {
     const binding = this.#store.snapshot().binding;
     const token = binding?.context?.token;
-    if (binding?.ownerId === item.userId && typeof token === 'string' && token.trim()
-      && !/[\r\n\0]/.test(token)) return token;
-    return item.contextToken;
+    if (binding?.ownerId === item.userId && isContextToken(token)) return token;
+    return isContextToken(item.contextToken) ? item.contextToken : '';
   }
 
   /** Park one row until the owner messages the bot again, bounded by count. */
@@ -645,8 +660,11 @@ export class Bridge {
         }
         const attempts = (Number.isSafeInteger(item.attempts) ? item.attempts : 0) + 1;
         const waitMs = this.#retryDelays[attempts - 1];
-        const retry = item.id.startsWith('wechat-push-') && error?.uncertain !== true
-          && waitMs !== undefined;
+        const uploadFailure = item.id.startsWith('wechat-media-') && (
+          ['network-error', 'timeout'].includes(error?.code)
+          || (error?.code === 'http-error' && (error.status === 429 || error.status >= 500)));
+        const retryable = item.id.startsWith('wechat-push-') || uploadFailure;
+        const retry = retryable && error?.uncertain !== true && waitMs !== undefined;
         await this.#store.update(state => {
           const row = state.outbox.find(r => r.id === item.id);
           if (!row) return;

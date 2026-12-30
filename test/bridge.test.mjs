@@ -370,6 +370,7 @@ test('a session-not-ready push is held, then delivered after the owner\'s next i
     if (blocked) throw Object.assign(new Error('prepare failed'), { code: 'provider-rejected', providerCode: '-2' });
     sent.push(payload);
   };
+  await f.store.update(state => { state.binding = { ownerId: 'owner', botId: 'bot' }; });
   await f.store.enqueue({ id: 'wechat-push-held', userId: 'owner', contextToken: 'ctx', text: 'held' });
   await f.bridge.start();
   await until(() => f.store.snapshot().outbox.some(row => row.id === 'wechat-push-held' && row.status === 'held'));
@@ -703,4 +704,85 @@ test('a failed media-capability install warns but still admits the text message'
   assert.equal(warnings[0].stage, 'outbound');
   assert.match(warnings[0].detail, /workspace is not a directory/);
   await f.bridge.stop();
+});
+
+test('a held push waits for owner input, not an empty or stranger poll', async t => {
+  const f = await fixture(t);
+  let blocked = true, attempts = 0;
+  f.client.sendText = async () => {
+    attempts++;
+    if (blocked) throw Object.assign(new Error('prepare failed'), { code: 'provider-rejected', providerCode: '-2' });
+  };
+  await f.store.update(state => { state.binding = { ownerId: 'owner', botId: 'bot' }; });
+  await f.store.enqueue({ id: 'wechat-push-held', userId: 'owner', contextToken: 'ctx', text: 'held' });
+  await f.bridge.start();
+  await until(() => f.store.snapshot().outbox.some(row => row.id === 'wechat-push-held' && row.status === 'held'));
+  const heldAttempts = attempts;
+  f.push();
+  await until(() => f.store.snapshot().cursor === 'cursor-1');
+  f.push(message('stranger', 'hi', 'stranger'));
+  await until(() => f.store.snapshot().cursor === 'cursor-2');
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal(f.store.snapshot().outbox.find(row => row.id === 'wechat-push-held').status, 'held');
+  assert.equal(attempts, heldAttempts);
+  blocked = false;
+  f.push(message('owner-in', 'hello'));
+  await until(() => f.store.snapshot().seen.includes('\0outbox\0wechat-push-held'));
+});
+
+test('/list and /switch in one batch keep order and switch successfully', async t => {
+  const f = await fixture(t);
+  f.listed.push(summary('session-first', { projections: { values: { title: '甲' } } }),
+    summary('session-second', { projections: { values: { title: '乙' } } }));
+  const list = f.harness.listSessions;
+  f.harness.listSessions = async (...args) => {
+    await new Promise(resolve => setTimeout(resolve, 20));
+    return list(...args);
+  };
+  await f.store.update(state => { state.sessionId = 'session-first'; });
+  await f.bridge.start();
+  f.push(message('m1', '/list'), message('m2', '/switch 2'));
+  await until(() => f.sends.some(item => item.clientId === 'wechat-reply-m2-0'));
+  assert.equal(f.store.snapshot().sessionId, 'session-second');
+  assert.match(f.sends.find(item => item.clientId === 'wechat-reply-m1-0').text, /会话列表/);
+  assert.doesNotMatch(f.sends.find(item => item.clientId === 'wechat-reply-m2-0').text, /过期/);
+  await f.bridge.stop();
+});
+
+test('invalid row context tokens are sent without a context token', async t => {
+  const f = await fixture(t);
+  await f.store.update(state => state.outbox.push({ id: 'bad-token', userId: 'owner', contextToken: 'x\ny', text: 'hi', status: 'queued' }));
+  await f.bridge.start();
+  await until(() => f.sends.length === 1);
+  assert.equal(f.sends[0].contextToken, '');
+});
+
+test('media delivery retries a definite pre-send failure', async t => {
+  const f = await fixture(t, { sendRetryDelaysMs: [5] });
+  let attempts = 0;
+  f.bridge.attachments = { async *readFileStream() { yield Buffer.from('x'); } };
+  f.client.sendMedia = async payload => {
+    attempts++;
+    if (attempts === 1) throw Object.assign(new Error('network'), { code: 'network-error', uncertain: false });
+    f.sends.push(payload);
+  };
+  await f.store.update(state => state.outbox.push({
+    id: 'wechat-media-retry', userId: 'owner', contextToken: 'ctx', text: '', status: 'queued',
+    media: { kind: 'file', name: 'a.txt', attachment: { attachmentId: 'a', name: 'a.txt', bytes: 1 } },
+  }));
+  await f.bridge.start();
+  await until(() => f.store.snapshot().seen.includes('\0outbox\0wechat-media-retry'));
+  assert.equal(attempts, 2);
+  assert.equal(f.sends.length, 1);
+});
+
+test('media local failures are dropped without retry', async t => {
+  const f = await fixture(t);
+  await f.store.update(state => state.outbox.push({
+    id: 'wechat-media-local', userId: 'owner', contextToken: 'ctx', text: '', status: 'queued',
+    media: { kind: 'file', name: 'a.txt', attachment: { attachmentId: 'a', name: 'a.txt', bytes: 1 } },
+  }));
+  await f.bridge.start();
+  await until(() => f.store.snapshot().seen.includes('\0outbox-failed\0wechat-media-local'));
+  assert.equal(f.store.snapshot().outbox.length, 0);
 });
